@@ -9,13 +9,14 @@ que el pipeline salte directo al motor de reglas de BD (nivel 2).
 from __future__ import annotations
 import unicodedata
 from .base import ExtractorEspecializado
-from . import qualitas, gnp, el_potosi, ana
+from . import qualitas, gnp, el_potosi, ana, hdi
 
 REGISTRY: dict[str, ExtractorEspecializado] = {
     "Quálitas":          qualitas.extraer,
     "GNP Seguros":       gnp.extraer,
     "Seguros El Potosí": el_potosi.extraer,
     "ANA Seguros":       ana.extraer,
+    "HDI Seguros":       hdi.extraer,
 }
 
 
@@ -28,11 +29,12 @@ SOPORTE: dict[str, dict[str, set[str]]] = {
     "Quálitas": {"Vehículos": {"Automóviles", "Camiones", "Motocicletas"}},
     "Seguros El Potosí": {"Vehículos": {"Automóviles"}},
     "ANA Seguros": {"Vehículos": {"Automóviles", "Camiones", "Motocicletas", "Autobuses"}},
+    "HDI Seguros": {"Vehículos": {"Automóviles"}},
 }
 
-# Compañías a las que no se les exige la completitud de campos básicos (ninguna hoy:
-# ANA ya terminó sus 3 fases). Agregar aquí solo mientras un extractor esté a medias.
-SIN_COMPLETITUD: set[str] = set()
+# Compañías a las que no se les exige la completitud de campos básicos mientras su
+# extractor esté a medias (HDI: fase 1 de 3, aún sin prima_total). Quitar al terminar la fase 3.
+SIN_COMPLETITUD: set[str] = {"HDI Seguros"}
 
 
 def _norm(s: str | None) -> str:

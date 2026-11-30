@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api.database import SessionLocal, init_db  # noqa: E402
+from api.extractores_especializados import hdi  # noqa: E402
 from api.extractores_especializados.ana import extraer_agente, extraer_datos_vehiculo, extraer_vigencia, extraer_finanzas, extraer_moneda, extraer_forma_pago  # noqa: E402
 from api.models.db_models import (  # noqa: E402
     Compania, Ramo, Subramo, ReglaExtraccion, CampoExtraido, CampoDefinido, Extraccion, PolizaEntrenamiento, UsoIA,
@@ -21,7 +22,31 @@ from api.services.ai_utils import ClienteMedido, parse_claude_json  # noqa: E402
 from api.services.batch_trainer import cobertura_lote, probar_regex_en_lote  # noqa: E402
 
 
+_HDI = "\n".join([
+    "PÓLIZA DE SEGURO",
+    "Ramo: VEHÍCULOS RESIDENTES HDI Autos y Pick Ups",
+    "HDI SEGUROS, S.A. DE C.V., que en lo sucesivo se llamará “La Compañia”, asegura de",
+    "conformidad con las cláusulas de esta póliza",
+    "responsabilidad máxima.",
+    "LOURDES ALEJANDRA DEL HOYO GUERRA",
+    "RFC: HOGL810714AB1",
+    "CALLE 1 Tel: 4494830110 CELAYA, GUANAJUATO",
+    "Vigencia: Desde las 12:00 hrs. del 29/11/2026 Hasta las 12:00 hrs. del 29/11/2027",
+    "Póliza: 13-182296-1",
+    "Póliza Anterior :13-100",
+])
+
+
 class Puros(unittest.TestCase):
+    def test_hdi_fase1(self):
+        self.assertEqual(hdi.extraer(_HDI), {
+            "documento": "13-182296-1", "rfc": "HOGL810714AB1", "nombre_cliente": "LOURDES ALEJANDRA DEL HOYO GUERRA",
+            "desde": "29/NOV/2026", "hasta": "29/NOV/2027",
+        })
+        self.assertEqual(hdi.detectar_subramo_por_titulo_hdi(_HDI), "Automóviles")
+        self.assertEqual(hdi.detectar_subramo_por_titulo_hdi("Ramo: VEHÍCULOS RESIDENTES CAMIONES"), "Camiones")
+        self.assertEqual(hdi.extraer("texto ajeno"), {})
+
     def test_vigencia_ana(self):
         r = extraer_vigencia("x\nD10 M03 A2026 D10 M03 A2026 D10 M03 A2027\ny")
         self.assertEqual(r, {"desde": "10/MAR/2026", "hasta": "10/MAR/2027"})

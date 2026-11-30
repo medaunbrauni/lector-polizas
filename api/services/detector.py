@@ -42,6 +42,7 @@ _SENALES_DANOS = [
 # "A.N.A. Compañía de Seguros" y se detectaban como Banorte, HDI o El Potosí).
 FIRMAS_COMPANIA = {
     "ANA Seguros": [r"A\.N\.A\.\s*Compa[ñn][ií]a\s*de\s*Seguros", r"anaseguros\.com\.mx"],
+    "HDI Seguros": [r"HDI\s+SEGUROS,?\s+S\.?\s?A\.?\s+DE\s+C\.?\s?V", r"hdi\.com\.mx"],
 }
 
 

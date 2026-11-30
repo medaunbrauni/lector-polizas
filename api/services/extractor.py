@@ -24,6 +24,7 @@ from ..extractores_especializados.qualitas import mapear_tipo_a_subramo
 from ..extractores_especializados.gnp import detectar_subramo_por_encabezado, titulo_no_soportado_gnp
 from ..extractores_especializados.el_potosi import detectar_subramo_por_titulo_el_potosi
 from ..extractores_especializados.ana import detectar_subramo_por_tipo_ana
+from ..extractores_especializados.hdi import detectar_subramo_por_titulo_hdi
 from ..extractores_especializados.figuras_juridicas import es_persona_moral_por_nombre, clasificar_persona_por_rfc
 from ..config import MODEL_EXTRACTOR, PDF_ENTRENAMIENTO_DIR, RECHAZADOS_DIR
 from ..models.db_models import (
@@ -517,6 +518,19 @@ def procesar_pdf(contenido: bytes, nombre_archivo: str, db: Session, actualizar:
     # asignar (se rechaza como sin extractor) en vez de caer en "Automóviles".
     if compania and compania.nombre == "ANA Seguros" and ramo:
         subramo_mapeado = detectar_subramo_por_tipo_ana(campos_extraidos.get("tipo_vehiculo"))
+        subramo = (
+            db.query(Subramo)
+            .filter(Subramo.ramo_id == ramo.id, Subramo.nombre == subramo_mapeado, Subramo.activo == True)
+            .first()
+            if subramo_mapeado else None
+        )
+        det["subramo_id"] = subramo.id if subramo else None
+        det["subramo_nombre"] = subramo.nombre if subramo else None
+
+    # 4d3. HDI Seguros: el producto del título ("Ramo: VEHÍCULOS RESIDENTES HDI Autos y
+    # Pick Ups" / "CAMIONES") define el subramo; un producto no reconocido lo deja sin asignar.
+    if compania and compania.nombre == "HDI Seguros" and ramo:
+        subramo_mapeado = detectar_subramo_por_titulo_hdi(texto)
         subramo = (
             db.query(Subramo)
             .filter(Subramo.ramo_id == ramo.id, Subramo.nombre == subramo_mapeado, Subramo.activo == True)
