@@ -1,7 +1,9 @@
 """
 Extractor especializado para HDI Seguros (autos) — FASE 1 de 3.
 
-Campos de esta fase: documento, desde, hasta, nombre_cliente y rfc.
+Campos: documento, desde, hasta, nombre_cliente, rfc (fase 1) y direccion_completa,
+cp, colonia y municipio (validados contra el catálogo de Correos de México), y
+(fase 2) descripcion_veh, modelo, tipo_vehiculo, serie, motor y placas.
 
 La carátula es una tabla "Datos generales" (el rótulo vertical sale como texto
 invertido: "selareneg sotad") y el texto de pdfplumber la entrega en este orden:
@@ -22,6 +24,9 @@ hacia atrás hasta topar con el párrafo introductorio.
 from __future__ import annotations
 import re
 
+from .ana import _colonia_tras_numero
+from .catalogo_cp import _catalogo, _normalizar, colonia_al_final, validar_direccion_cp
+from .gnp import _VALORES_PLACA_ESPECIALES, _formatear_placa, _validar_placa
 from .figuras_juridicas import es_persona_moral_por_nombre, normalizar_siglas_razon_social
 
 _MESES = ("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC")
@@ -95,6 +100,102 @@ def extraer_nombre_cliente(texto: str) -> str | None:
     return limpio or None
 
 
+def extraer_direccion(texto: str) -> str | None:
+    """Líneas entre 'RFC:' y 'Vigencia:' (la dirección se parte en 1-2 líneas), unidas con espacio."""
+    lineas = _lineas(texto)
+    i = next((n for n, l in enumerate(lineas) if _RE_RFC_LINEA.match(l)), None)
+    if i is None:
+        return None
+    bloque = []
+    for l in lineas[i + 1:i + 5]:
+        if re.match(r"Vigencia:", l, re.IGNORECASE):
+            break
+        bloque.append(l)
+    return re.sub(r"\s+", " ", " ".join(bloque)).strip() or None
+
+
+def _colonia_sin_letra_suelta(antes: str) -> str | None:
+    """Respaldo sin catálogo: lo que sigue al último número ('No. Ext. 106 A RENACIMIENTO' →
+    'RENACIMIENTO'); una letra suelta pegada al número es parte del número exterior/interior."""
+    col = _colonia_tras_numero(antes)
+    return re.sub(r"^(?:[A-Z]\s+)+(?=\S{2,})", "", col) if col else None
+
+
+def extraer_colonia_municipio_cp(direccion: str | None) -> dict[str, str]:
+    """cp, colonia y municipio de 'CALLE No. Ext. N [No. Int: X] COLONIA, C.P 00000 Tel: 000 MUNICIPIO, ESTADO'."""
+    m = re.search(r"C\.?P\.?\s*(\d{5})", direccion or "")
+    if not m:
+        return {}
+    cp = m.group(1)
+    antes = direccion[: m.start()].rstrip(" ,")
+    mun = re.search(r"Tel:\s*\d*\s*([^,]+)", direccion[m.end():])
+    municipio = mun.group(1).strip() if mun and mun.group(1).strip() else None
+    colonia = colonia_al_final(cp, antes)
+    if colonia and _normalizar(antes[-len(colonia):]) == _normalizar(colonia):
+        colonia = antes[-len(colonia):]  # escritura del PDF
+    colonia = colonia or _colonia_sin_letra_suelta(antes)
+    r = validar_direccion_cp(cp, colonia, municipio)
+    entrada = _catalogo().get(cp)
+    # El valor del PDF manda cuando coincide con Correos (se conserva su escritura); si el PDF no
+    # trae colonia, se toma la primera del C.P. en Correos (shortcut: un C.P. con varias colonias es una suposición).
+    if entrada and municipio and _normalizar(municipio) == _normalizar(entrada["municipio"]):
+        r["municipio"] = municipio
+    if entrada and not colonia and entrada["colonias"]:
+        r["colonia"] = entrada["colonias"][0]
+    return r
+
+
+# Bloque del vehículo (fase 2): dos líneas "MARCA, MODELO AÑO Clave: X Puertas: N" y
+# "versión: ... Transmisión: ..." (en camiones no hay Transmisión: la versión llega hasta "Placas:").
+_RE_DESCRIPCION = re.compile(
+    r"^(.+?Clave:[ \t]*\S+)(?:[ \t]+Puertas:[^\n]*)?\n(Versi[oó]n:[ \t]*.+?)(?=[ \t]*(?:Transmisi[oó]n:|Placas:)|$)",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def extraer_descripcion_y_modelo(texto: str) -> dict[str, str]:
+    """descripcion_veh = las dos líneas unidas; modelo = el año que precede a 'Clave:'."""
+    m = _RE_DESCRIPCION.search(texto)
+    if not m:
+        return {}
+    version = re.sub(r"^(Versi[oó]n:)\s*", r"\1 ", m.group(2).strip(), flags=re.IGNORECASE)
+    anio = re.search(r"\b(\d{4})\s+Clave:", m.group(1))
+    return {"descripcion_veh": f"{m.group(1).strip()} {version}", **({"modelo": anio.group(1)} if anio else {})}
+
+
+def _valor_etiqueta(texto: str, etiqueta: str) -> str | None:
+    """Valor tras 'Etiqueta:' en la misma línea (primera aparición). Vacío o seguido de otra
+    etiqueta ('No Motor: Uso: ...') es sin dato; un 'SN' / 'S/N' impreso se conserva."""
+    m = re.search(rf"{etiqueta}:[ \t]*(\S*)", texto)
+    return m.group(1) if m and m.group(1) and not m.group(1).endswith(":") else None
+
+
+def extraer_tipo_vehiculo(texto: str) -> str | None:
+    m = re.search(r"Uso:[ \t]*(.+?)(?=[ \t]+Aire\s+Acondicionado:|$)", texto, re.MULTILINE)
+    return m.group(1).strip() or None if m else None
+
+
+def normalizar_placa(valor: str | None) -> str | None:
+    """Mismo criterio que GNP/Quálitas: valores especiales ('S/N', 'PERMISO'...) en mayúsculas,
+    placa con formato reconocido con guion, y cualquier otro valor tal cual venga en el PDF."""
+    if not valor:
+        return None
+    if valor.lower() in _VALORES_PLACA_ESPECIALES:
+        return valor.upper()
+    limpia = re.sub(r"[^A-Z0-9]", "", valor.upper())
+    return _formatear_placa(limpia) if _validar_placa(limpia) else valor
+
+
+def extraer_datos_vehiculo(texto: str) -> dict[str, str | None]:
+    return {
+        **extraer_descripcion_y_modelo(texto),
+        "tipo_vehiculo": extraer_tipo_vehiculo(texto),
+        "serie": _valor_etiqueta(texto, "Serie"),
+        "motor": _valor_etiqueta(texto, r"(?:No\.?|N[úu]m\.?\s+de)\s*Motor"),
+        "placas": normalizar_placa(_valor_etiqueta(texto, "Placas")),
+    }
+
+
 def detectar_subramo_por_titulo_hdi(texto: str) -> str | None:
     """Subramo según el producto del título 'Ramo: VEHÍCULOS RESIDENTES <producto>', o None."""
     m = re.search(r"Ramo:\s*VEH[ÍI]CULOS\s+RESIDENTES[ \t]+(.+)", texto, re.IGNORECASE)
@@ -107,10 +208,14 @@ def extraer(texto: str, pdf_bytes: bytes | None = None) -> dict[str, str]:
     campos que logró encontrar; el resto queda para el motor de reglas."""
     if not es_poliza_auto_hdi(texto):
         return {}
+    direccion = extraer_direccion(texto)
     candidatos = {
+        "direccion_completa": direccion,
         "documento": extraer_numero_poliza(texto),
         "rfc": extraer_rfc(texto),
         "nombre_cliente": extraer_nombre_cliente(texto),
         **extraer_vigencia(texto),
+        **extraer_colonia_municipio_cp(direccion),
+        **extraer_datos_vehiculo(texto),
     }
     return {k: v for k, v in candidatos.items() if v}

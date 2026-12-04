@@ -42,10 +42,37 @@ class Puros(unittest.TestCase):
         self.assertEqual(hdi.extraer(_HDI), {
             "documento": "13-182296-1", "rfc": "HOGL810714AB1", "nombre_cliente": "LOURDES ALEJANDRA DEL HOYO GUERRA",
             "desde": "29/NOV/2026", "hasta": "29/NOV/2027",
+            "direccion_completa": "CALLE 1 Tel: 4494830110 CELAYA, GUANAJUATO",
         })
         self.assertEqual(hdi.detectar_subramo_por_titulo_hdi(_HDI), "Automóviles")
         self.assertEqual(hdi.detectar_subramo_por_titulo_hdi("Ramo: VEHÍCULOS RESIDENTES CAMIONES"), "Camiones")
         self.assertEqual(hdi.extraer("texto ajeno"), {})
+
+    def test_hdi_vehiculo_fase2(self):
+        t = "\n".join([
+            "NISSAN, MARCH 2014 Clave: HATNI017028-2014 Puertas: 5",
+            "versión: ADVANCE, L4, 1.6L, 106 CP, 5 PUERTAS, STD Transmisión: MANUAL Placas: GLB919D",
+            "Serie: 3N1CK3CD6EL242392 Cilindros: 4 Servicio: PARTICULAR Ocupantes: 5",
+            "No Motor: Uso: AUTOMÓVILES RESIDENTES Aire Acondicionado: Si",
+        ])
+        v = hdi.extraer_datos_vehiculo(t)
+        self.assertEqual(v["descripcion_veh"], "NISSAN, MARCH 2014 Clave: HATNI017028-2014 versión: ADVANCE, L4, 1.6L, 106 CP, 5 PUERTAS, STD")
+        self.assertEqual((v["modelo"], v["tipo_vehiculo"], v["motor"], v["placas"]), ("2014", "AUTOMÓVILES RESIDENTES", None, "GLB919D"))
+        v = hdi.extraer_datos_vehiculo("Serie: ABC Servicio: P" + chr(10) + "Núm. de Motor: SN Uso: CARGA Placas: S/N")
+        self.assertEqual((v["motor"], v["placas"]), ("SN", "S/N"))
+        self.assertEqual(hdi.normalizar_placa("TLR3149"), "TLR-3149")
+
+    def test_hdi_direccion_cp_colonia_municipio(self):
+        d = "TINTORETTO No. Ext. 106 A RENACIMIENTO, C.P 38060 Tel: 7775114878 CELAYA, GUANAJUATO"
+        self.assertEqual(hdi.extraer_colonia_municipio_cp(d), {"cp": "38060", "colonia": "RENACIMIENTO", "municipio": "CELAYA"})
+        # colonia fuera del catálogo: se conserva la del PDF; municipio sale del catálogo
+        d = "ADOLFO LOPEZ MATEOS ORIENTE No. Ext. 1286 No. Int: LOCAL 6 D PABELLÓN DEL CAMPESTRE, C.P 38080 Tel: 4611471456 CELAYA, GUANAJUATO"
+        self.assertEqual(hdi.extraer_colonia_municipio_cp(d)["colonia"], "PABELLÓN DEL CAMPESTRE")
+        # sin colonia ni municipio en el PDF: se toman de Correos
+        r = hdi.extraer_colonia_municipio_cp("CALLE 1, C.P 38060")
+        self.assertEqual((r["municipio"], r["colonia"]), ("Celaya", "Claustros de Arboledas"))
+        self.assertEqual(hdi.extraer_colonia_municipio_cp("sin cp"), {})
+        self.assertIn("direccion_completa", hdi.extraer(_HDI))
 
     def test_vigencia_ana(self):
         r = extraer_vigencia("x\nD10 M03 A2026 D10 M03 A2026 D10 M03 A2027\ny")
@@ -165,6 +192,16 @@ class Api(unittest.TestCase):
             sembrar_agente_ana(db); sembrar_agente_ana(db)
             nombres = sorted(n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id))
         self.assertEqual(nombres, ["agente_clave", "agente_nombre"])
+
+    def test_direccion_hdi_se_da_de_alta_una_sola_vez(self):
+        from api.seed.campos_globales import sembrar_direccion_hdi
+        with SessionLocal() as db:
+            co = Compania(nombre="HDI Seguros"); db.add(co); db.flush()
+            ra = Ramo(nombre="Vehículos", compania_id=co.id); db.add(ra); db.flush()
+            sub = Subramo(nombre="Automóviles", ramo_id=ra.id); db.add(sub); db.commit()
+            sembrar_direccion_hdi(db); sembrar_direccion_hdi(db)
+            nombres = [n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id)]
+        self.assertEqual(nombres, ["direccion_completa"])
 
     def test_produccion_simula_el_lote_antes_de_activar(self):
         from unittest import mock
