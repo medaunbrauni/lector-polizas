@@ -62,6 +62,19 @@ class Puros(unittest.TestCase):
         self.assertEqual((v["motor"], v["placas"]), ("SN", "S/N"))
         self.assertEqual(hdi.normalizar_placa("TLR3149"), "TLR-3149")
 
+    def test_hdi_pago_fase3(self):
+        t = "\n".join([
+            "ANUAL EFECTIVO",
+            "Prima Neta Descuento P M ri ó m d a u l d o e s R F e r c a a c r c g i o o n P a a d g o o R A e u d to u r c iz c a ió d n a d D e e r P e ó c l h iz o a I.V.A. Total a pagar",
+            "6,728.33 -2,207.93 0.00 0.00 0.00 725.00 839.27 6,084.68",
+        ])
+        self.assertEqual(hdi.extraer_pago(t), {
+            "prima_neta": "6728.33", "descuento": "2207.93", "recargos": "0.00", "derechos": "725.00",
+            "iva": "839.27", "prima_total": "6084.68", "sub_total": "5245.41",
+            "forma_pago": "Anual Efectivo", "moneda": "Pesos",
+        })
+        self.assertEqual(hdi.extraer_pago("sin tabla"), {})
+
     def test_hdi_direccion_cp_colonia_municipio(self):
         d = "TINTORETTO No. Ext. 106 A RENACIMIENTO, C.P 38060 Tel: 7775114878 CELAYA, GUANAJUATO"
         self.assertEqual(hdi.extraer_colonia_municipio_cp(d), {"cp": "38060", "colonia": "RENACIMIENTO", "municipio": "CELAYA"})

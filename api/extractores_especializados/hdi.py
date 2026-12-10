@@ -3,7 +3,9 @@ Extractor especializado para HDI Seguros (autos) — FASE 1 de 3.
 
 Campos: documento, desde, hasta, nombre_cliente, rfc (fase 1) y direccion_completa,
 cp, colonia y municipio (validados contra el catálogo de Correos de México), y
-(fase 2) descripcion_veh, modelo, tipo_vehiculo, serie, motor y placas.
+(fase 2) descripcion_veh, modelo, tipo_vehiculo, serie, motor y placas, y (fase 3)
+forma_pago, moneda y las primas (prima_neta, descuento, recargos, derechos, iva,
+prima_total, sub_total).
 
 La carátula es una tabla "Datos generales" (el rótulo vertical sale como texto
 invertido: "selareneg sotad") y el texto de pdfplumber la entrega en este orden:
@@ -24,7 +26,7 @@ hacia atrás hasta topar con el párrafo introductorio.
 from __future__ import annotations
 import re
 
-from .ana import _colonia_tras_numero
+from .ana import _colonia_tras_numero, extraer_subtotal
 from .catalogo_cp import _catalogo, _normalizar, colonia_al_final, validar_direccion_cp
 from .gnp import _VALORES_PLACA_ESPECIALES, _formatear_placa, _validar_placa
 from .figuras_juridicas import es_persona_moral_por_nombre, normalizar_siglas_razon_social
@@ -196,6 +198,31 @@ def extraer_datos_vehiculo(texto: str) -> dict[str, str | None]:
     }
 
 
+# Tabla "datos pago" (fase 3). El texto trae los rótulos revueltos (pdfplumber mezcla los de
+# dos renglones), así que no se leen: la fila de valores va siempre en el mismo orden, con 8 montos:
+# Prima Neta, Descuento, Prima de Módulos, Recargo Pago Fraccionado, Reducción Autorizada,
+# Derecho de Póliza, I.V.A., Total a pagar. La forma de pago es el renglón en mayúsculas encima.
+_RE_MONTO = r"-?[\d,]+\.\d{2}"
+_RE_FILA_PAGO = re.compile(rf"^{_RE_MONTO}(?:\s+{_RE_MONTO}){{7}}$")
+_RE_ROTULO_PAGO = re.compile(r"Prima\s+Neta\s+Descuento", re.IGNORECASE)
+_MONEDA_HDI = "Pesos"  # shortcut: ningún PDF de HDI trae la moneda; cambiar si aparece un dato que la determine.
+
+
+def extraer_pago(texto: str) -> dict[str, str]:
+    lineas = _lineas(texto)
+    i = next((n for n, l in enumerate(lineas) if _RE_ROTULO_PAGO.search(l)), None)
+    if i is None or i + 1 >= len(lineas) or not _RE_FILA_PAGO.match(lineas[i + 1]):
+        return {}
+    v = [m.replace(",", "") for m in re.findall(_RE_MONTO, lineas[i + 1])]
+    forma = next((l for l in reversed(lineas[max(0, i - 2):i]) if re.fullmatch(r"[A-ZÁÉÍÓÚÑ ]{4,}", l)), None)
+    # El descuento va impreso en negativo; se guarda como magnitud (Sub Total = Prima Neta - Descuento + ...).
+    return {
+        "prima_neta": v[0], "descuento": v[1].lstrip("-"), "recargos": v[3], "derechos": v[5],
+        "iva": v[6], "prima_total": v[7], "sub_total": extraer_subtotal(v[7], v[6]),
+        "forma_pago": forma.title() if forma else None, "moneda": _MONEDA_HDI,
+    }
+
+
 def detectar_subramo_por_titulo_hdi(texto: str) -> str | None:
     """Subramo según el producto del título 'Ramo: VEHÍCULOS RESIDENTES <producto>', o None."""
     m = re.search(r"Ramo:\s*VEH[ÍI]CULOS\s+RESIDENTES[ \t]+(.+)", texto, re.IGNORECASE)
@@ -217,5 +244,6 @@ def extraer(texto: str, pdf_bytes: bytes | None = None) -> dict[str, str]:
         **extraer_vigencia(texto),
         **extraer_colonia_municipio_cp(direccion),
         **extraer_datos_vehiculo(texto),
+        **extraer_pago(texto),
     }
     return {k: v for k, v in candidatos.items() if v}
