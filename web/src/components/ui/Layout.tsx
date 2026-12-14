@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { FileSearch, BookOpen, Zap, History, Code2, Inbox, ChevronLeft, ChevronRight, LogOut, BarChart3 } from 'lucide-react';
 import ThemeToggle from './ThemeToggle';
@@ -15,23 +15,35 @@ const NAV = [
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
-  const [colapsado, setColapsado] = useState<boolean>(
+  // `fijado` es la preferencia guardada (botón); `colapsado` es lo que se ve: con el mouse
+  // encima 0,5 s el menú se expande sin cambiar la preferencia y se contrae al instante al salir.
+  const [fijado, setFijado] = useState<boolean>(
     () => localStorage.getItem('sidebar-colapsado') === 'true' || window.innerWidth < 768
   );
+  const [encima, setEncima] = useState(false);
+  const timerHover = useRef<number>();
+  const colapsado = fijado && !encima;
+  const entrar = () => {
+    if (!window.matchMedia('(hover: hover)').matches) return; // en táctil no hay "encima"
+    window.clearTimeout(timerHover.current);
+    timerHover.current = window.setTimeout(() => setEncima(true), 500);
+  };
+  const salir = () => { window.clearTimeout(timerHover.current); setEncima(false); };
+  useEffect(() => () => window.clearTimeout(timerHover.current), []);
   const { isAuthenticated, logout, usuario } = useAuth();
   const { pathname } = useLocation();
 
   // En ventanas angostas el menú se contrae solo para dejar espacio al contenido.
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)');
-    const alCambiar = (e: MediaQueryListEvent) => { if (e.matches) setColapsado(true); };
+    const alCambiar = (e: MediaQueryListEvent) => { if (e.matches) setFijado(true); };
     mq.addEventListener('change', alCambiar);
     return () => mq.removeEventListener('change', alCambiar);
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('sidebar-colapsado', String(colapsado));
-  }, [colapsado]);
+    localStorage.setItem('sidebar-colapsado', String(fijado));
+  }, [fijado]);
 
   // Los textos aparecen con fade cuando termina de ensancharse el menú (350 ms)
   // y se desvanecen antes de desmontarse al contraerlo.
@@ -53,14 +65,19 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex min-h-screen bg-[var(--color-bg-secondary)]">
+      {/* El hueco en el layout sigue la preferencia fijada: al expandir por hover el menú se
+          encima al contenido en vez de empujarlo. */}
+      <div className={`flex-shrink-0 transition-[width] duration-[350ms] ease-in-out ${fijado ? 'w-16' : 'w-56'}`}>
       <aside
-        className={`sticky top-0 h-screen relative bg-[var(--color-bg-primary)] border-r border-[var(--color-border)] flex flex-col transition-[width] duration-[350ms] ease-in-out ${
+        onMouseEnter={entrar}
+        onMouseLeave={salir}
+        className={`sticky top-0 z-20 h-screen relative bg-[var(--color-bg-primary)] border-r border-[var(--color-border)] flex flex-col transition-[width,box-shadow] duration-[350ms] ease-in-out ${
           colapsado ? 'w-16' : 'w-56'
-        }`}
+        } ${fijado && encima ? 'shadow-xl' : ''}`}
       >
         <button
           type="button"
-          onClick={() => setColapsado((c) => !c)}
+          onClick={() => { setFijado(colapsado ? false : true); setEncima(false); }}
           title={colapsado ? 'Expandir menú' : 'Colapsar menú'}
           className="absolute -right-4 top-6 w-8 h-8 bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-full flex items-center justify-center text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-secondary)] shadow-sm z-10"
         >
@@ -119,6 +136,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           </div>
         )}
       </aside>
+      </div>
 
       <main key={pathname} className="flex-1 overflow-auto fade-pagina">
         {children}

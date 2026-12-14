@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from api.database import SessionLocal, init_db  # noqa: E402
+from api.extractores_especializados import hdi  # noqa: E402
 from api.extractores_especializados.ana import extraer_agente, extraer_datos_vehiculo, extraer_vigencia, extraer_finanzas, extraer_moneda, extraer_forma_pago  # noqa: E402
 from api.models.db_models import (  # noqa: E402
     Compania, Ramo, Subramo, ReglaExtraccion, CampoExtraido, CampoDefinido, Extraccion, PolizaEntrenamiento, UsoIA,
@@ -21,7 +22,81 @@ from api.services.ai_utils import ClienteMedido, parse_claude_json  # noqa: E402
 from api.services.batch_trainer import cobertura_lote, probar_regex_en_lote  # noqa: E402
 
 
+_HDI = "\n".join([
+    "PÓLIZA DE SEGURO",
+    "Ramo: VEHÍCULOS RESIDENTES HDI Autos y Pick Ups",
+    "HDI SEGUROS, S.A. DE C.V., que en lo sucesivo se llamará “La Compañia”, asegura de",
+    "conformidad con las cláusulas de esta póliza",
+    "responsabilidad máxima.",
+    "LOURDES ALEJANDRA DEL HOYO GUERRA",
+    "RFC: HOGL810714AB1",
+    "CALLE 1 Tel: 4494830110 CELAYA, GUANAJUATO",
+    "Vigencia: Desde las 12:00 hrs. del 29/11/2026 Hasta las 12:00 hrs. del 29/11/2027",
+    "Póliza: 13-182296-1",
+    "Póliza Anterior :13-100",
+])
+
+
 class Puros(unittest.TestCase):
+    def test_hdi_fase1(self):
+        self.assertEqual(hdi.extraer(_HDI), {
+            "documento": "13-182296-1", "rfc": "HOGL810714AB1", "nombre_cliente": "LOURDES ALEJANDRA DEL HOYO GUERRA",
+            "desde": "29/NOV/2026", "hasta": "29/NOV/2027",
+            "direccion_completa": "CALLE 1 Tel: 4494830110 CELAYA, GUANAJUATO",
+        })
+        self.assertEqual(hdi.detectar_subramo_por_titulo_hdi(_HDI), "Automóviles")
+        self.assertEqual(hdi.detectar_subramo_por_titulo_hdi("Ramo: VEHÍCULOS RESIDENTES CAMIONES"), "Camiones")
+        self.assertEqual(hdi.extraer("texto ajeno"), {})
+
+    def test_hdi_vehiculo_fase2(self):
+        t = "\n".join([
+            "NISSAN, MARCH 2014 Clave: HATNI017028-2014 Puertas: 5",
+            "versión: ADVANCE, L4, 1.6L, 106 CP, 5 PUERTAS, STD Transmisión: MANUAL Placas: GLB919D",
+            "Serie: 3N1CK3CD6EL242392 Cilindros: 4 Servicio: PARTICULAR Ocupantes: 5",
+            "No Motor: Uso: AUTOMÓVILES RESIDENTES Aire Acondicionado: Si",
+        ])
+        v = hdi.extraer_datos_vehiculo(t)
+        self.assertEqual(v["descripcion_veh"], "NISSAN, MARCH 2014 Clave: HATNI017028-2014 versión: ADVANCE, L4, 1.6L, 106 CP, 5 PUERTAS, STD")
+        self.assertEqual((v["modelo"], v["tipo_vehiculo"], v["motor"], v["placas"]), ("2014", "AUTOMÓVILES RESIDENTES", None, "GLB919D"))
+        v = hdi.extraer_datos_vehiculo("Serie: ABC Servicio: P" + chr(10) + "Núm. de Motor: SN Uso: CARGA Placas: S/N")
+        self.assertEqual((v["motor"], v["placas"]), ("SN", "S/N"))
+        self.assertEqual(hdi.normalizar_placa("TLR3149"), "TLR-3149")
+
+    def test_hdi_pago_fase3(self):
+        t = "\n".join([
+            "ANUAL EFECTIVO",
+            "Prima Neta Descuento P M ri ó m d a u l d o e s R F e r c a a c r c g i o o n P a a d g o o R A e u d to u r c iz c a ió d n a d D e e r P e ó c l h iz o a I.V.A. Total a pagar",
+            "6,728.33 -2,207.93 0.00 0.00 0.00 725.00 839.27 6,084.68",
+        ])
+        self.assertEqual(hdi.extraer_pago(t), {
+            "prima_neta": "6728.33", "descuento": "2207.93", "recargos": "0.00", "derechos": "725.00",
+            "iva": "839.27", "prima_total": "6084.68", "sub_total": "5245.41",
+            "forma_pago": "Anual Efectivo", "moneda": "Pesos",
+        })
+        self.assertEqual(hdi.extraer_pago("sin tabla"), {})
+
+    def test_hdi_ramo_subramo_y_agente(self):
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("PÓLIZA DE SEGURO\nRamo: CAMIONES\nx"), ("Vehículos", "Camiones"))
+        danos = "PÓLIZA DE SEGURO DE DAÑOS\nOperación: Daños\nTipo de Póliza: RESPONSABILIDAD CIVIL PROFESIONAL AGENTES\n" + "x" * 600 + "\nRamo: DAÑOS"
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi(danos), ("Daños", "Responsabilidad Civil Profesional"))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("Operación: Daños\nTipo de Póliza: SEGURO PAQUETE EMPRESARIAL RIESGOS NOMBRADOS"), ("Daños", "Empresariales"))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("Operación: Daños\nTipo de Póliza: OTRO"), ("Daños", None))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("texto ajeno"), (None, None))
+        t = "Agente: 058444 JIRO Y ASOCIADOS AGENTE DE SEGUROS Y FIANZAS SA DE CV Tarifa: 1\nAgente: 054900 JIRO Y ASOCIADOS AGENTE DE"
+        self.assertEqual(hdi.extraer_agente(t), {"agente_clave": "058444", "agente_nombre": "JIRO Y ASOCIADOS AGENTE DE SEGUROS Y FIANZAS SA DE CV"})
+
+    def test_hdi_direccion_cp_colonia_municipio(self):
+        d = "TINTORETTO No. Ext. 106 A RENACIMIENTO, C.P 38060 Tel: 7775114878 CELAYA, GUANAJUATO"
+        self.assertEqual(hdi.extraer_colonia_municipio_cp(d), {"cp": "38060", "colonia": "RENACIMIENTO", "municipio": "CELAYA"})
+        # colonia fuera del catálogo: se conserva la del PDF; municipio sale del catálogo
+        d = "ADOLFO LOPEZ MATEOS ORIENTE No. Ext. 1286 No. Int: LOCAL 6 D PABELLÓN DEL CAMPESTRE, C.P 38080 Tel: 4611471456 CELAYA, GUANAJUATO"
+        self.assertEqual(hdi.extraer_colonia_municipio_cp(d)["colonia"], "PABELLÓN DEL CAMPESTRE")
+        # sin colonia ni municipio en el PDF: se toman de Correos
+        r = hdi.extraer_colonia_municipio_cp("CALLE 1, C.P 38060")
+        self.assertEqual((r["municipio"], r["colonia"]), ("Celaya", "Claustros de Arboledas"))
+        self.assertEqual(hdi.extraer_colonia_municipio_cp("sin cp"), {})
+        self.assertIn("direccion_completa", hdi.extraer(_HDI))
+
     def test_vigencia_ana(self):
         r = extraer_vigencia("x\nD10 M03 A2026 D10 M03 A2026 D10 M03 A2027\ny")
         self.assertEqual(r, {"desde": "10/MAR/2026", "hasta": "10/MAR/2027"})
@@ -140,6 +215,16 @@ class Api(unittest.TestCase):
             sembrar_agente_ana(db); sembrar_agente_ana(db)
             nombres = sorted(n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id))
         self.assertEqual(nombres, ["agente_clave", "agente_nombre"])
+
+    def test_campos_hdi_se_dan_de_alta_una_sola_vez(self):
+        from api.seed.campos_globales import sembrar_campos_hdi
+        with SessionLocal() as db:
+            co = Compania(nombre="HDI Seguros"); db.add(co); db.flush()
+            ra = Ramo(nombre="Vehículos", compania_id=co.id); db.add(ra); db.flush()
+            sub = Subramo(nombre="Automóviles", ramo_id=ra.id); db.add(sub); db.commit()
+            sembrar_campos_hdi(db); sembrar_campos_hdi(db)
+            nombres = [n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id)]
+        self.assertEqual(sorted(nombres), ["agente_clave", "agente_nombre", "direccion_completa"])
 
     def test_produccion_simula_el_lote_antes_de_activar(self):
         from unittest import mock
