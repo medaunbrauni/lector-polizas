@@ -29,7 +29,7 @@ SOPORTE: dict[str, dict[str, set[str]]] = {
     "Quálitas": {"Vehículos": {"Automóviles", "Camiones", "Motocicletas"}},
     "Seguros El Potosí": {"Vehículos": {"Automóviles"}},
     "ANA Seguros": {"Vehículos": {"Automóviles", "Camiones", "Motocicletas", "Autobuses"}},
-    "HDI Seguros": {"Vehículos": {"Automóviles"}},
+    "HDI Seguros": {"Vehículos": {"Automóviles", "Camiones"}},
 }
 
 # Compañías a las que no se les exige la completitud de campos básicos mientras su

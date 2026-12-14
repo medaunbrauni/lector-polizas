@@ -1,12 +1,12 @@
 import { useToast } from '../contexts/ToastContext';
 import Cargando from '../components/ui/Cargando';
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Upload, FileUp, Loader2, CheckCircle2, AlertCircle,
   Download, Eye, X, Car, FileText, Cpu,
   ShieldCheck, Shield, ShieldAlert, ShieldOff, Sparkles,
-  PenLine, Trash2, Layers,
+  PenLine, Trash2, Layers, ChevronDown,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { ResultadoPDF, ExtractionResponse, NivelConfianza, Compania, Ramo, Subramo } from '../lib/types';
@@ -748,9 +748,16 @@ function TandaSeccion({
   const conPatrones   = resultados.filter((r) => r.deteccion?.patrones_generados);
   const confianzaBaja = resultados.filter((r) => r.compania && (r.deteccion?.confianza === 'baja' || r.deteccion?.confianza === 'sin_datos'));
   const sinSubramo    = resultados.filter((r) => r.compania && !r.subramo && !r.error && !r.rechazo);
+  // Filas: procesadas primero, luego sin procesar y al final con error (orden estable). Los
+  // handlers siguen usando el índice original, que es el que identifica al PDF en la tanda.
+  const rango = (r: ResultadoPDF) => (r.error ? 2 : r.rechazo ? 1 : 0);
+  const orden = resultados.map((_, i) => i).sort((a, b) => rango(resultados[a]) - rango(resultados[b]));
+  // Lista de un grupo con el índice original de cada PDF (para abrir su detalle).
+  const itemsDe = (en: (r: ResultadoPDF) => boolean, detalle: (r: ResultadoPDF) => string): ItemLista[] =>
+    resultados.flatMap((r, indice) => (en(r) ? [{ indice, archivo: r.archivo, detalle: detalle(r) }] : []));
 
   return (
-    <div className="space-y-3 pt-2 border-t border-[var(--color-border)] first:border-t-0 first:pt-0">
+    <div className="relative space-y-3 pt-2 border-t border-[var(--color-border)] first:border-t-0 first:pt-0">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <h2 className="text-sm font-semibold text-[var(--color-text-secondary)]">
           Tanda {numero} · {new Date(tanda.timestamp).toLocaleTimeString('es-MX')}
@@ -759,16 +766,19 @@ function TandaSeccion({
           <Chip icon={<FileText className="w-4 h-4" />}
             label={`${resultados.length} archivo${resultados.length !== 1 ? 's' : ''}`} color="gray" />
           {exitosos.length > 0 && (
-            <Chip icon={<CheckCircle2 className="w-4 h-4" />}
-              label={`${exitosos.length} procesado${exitosos.length !== 1 ? 's' : ''}`} color="green" />
+            <ChipLista icon={<CheckCircle2 className="w-4 h-4" />} onElegir={onVerDetalle}
+              label={`${exitosos.length} procesado${exitosos.length !== 1 ? 's' : ''}`} color="green"
+              items={itemsDe((r) => !r.error && !r.rechazo, (r) => [r.compania, r.subramo].filter(Boolean).join(' › ') || 'Procesada')} />
           )}
           {rechazados.length > 0 && (
-            <Chip icon={<AlertCircle className="w-4 h-4" />}
-              label={`${rechazados.length} sin procesar`} color="amber" />
+            <ChipLista icon={<AlertCircle className="w-4 h-4" />} onElegir={onVerDetalle}
+              label={`${rechazados.length} sin procesar`} color="amber"
+              items={itemsDe((r) => !!r.rechazo, (r) => `${r.rechazo!.motivo === 'incompleta' ? 'Incompleta' : 'Sin extractor'}: ${r.rechazo!.mensaje}`)} />
           )}
           {conError.length > 0 && (
-            <Chip icon={<AlertCircle className="w-4 h-4" />}
-              label={`${conError.length} con error`} color="red" />
+            <ChipLista icon={<AlertCircle className="w-4 h-4" />} onElegir={onVerDetalle}
+              label={`${conError.length} con error`} color="red"
+              items={itemsDe((r) => !!r.error, (r) => r.error ?? 'Error desconocido')} />
           )}
           {conPatrones.length > 0 && (
             <Chip icon={<Sparkles className="w-4 h-4" />}
@@ -899,7 +909,8 @@ function TandaSeccion({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--color-border)]">
-              {resultados.map((r, i) => {
+              {orden.map((i) => {
+                const r       = resultados[i];
                 const det     = r.deteccion;
                 const conf    = det?.confianza ?? 'sin_datos';
                 const confCfg = CONFIANZA_BADGE[conf];
@@ -1109,7 +1120,10 @@ function TandaSeccion({
   );
 }
 
-function Chip({ icon, label, color }: { icon: React.ReactNode; label: string; color: 'gray' | 'green' | 'red' | 'purple' | 'amber' }) {
+function Chip({ icon, label, color, onClick, activo }: {
+  icon: React.ReactNode; label: string; color: 'gray' | 'green' | 'red' | 'purple' | 'amber';
+  onClick?: () => void; activo?: boolean;
+}) {
   const cls = {
     gray:   'bg-[var(--color-bg-secondary)] text-[var(--color-text-secondary)]',
     green:  'bg-emerald-50 text-emerald-700',
@@ -1117,9 +1131,60 @@ function Chip({ icon, label, color }: { icon: React.ReactNode; label: string; co
     purple: 'bg-purple-50 text-purple-700',
     amber:  'bg-[var(--color-bg-secondary)] text-[var(--color-warning-text)]',
   }[color];
+  const base = `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium ${cls}`;
+  if (!onClick) return <div className={base}>{icon}{label}</div>;
   return (
-    <div className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium ${cls}`}>
-      {icon}{label}
+    <button type="button" onClick={onClick} aria-expanded={!!activo}
+      className={`${base} cursor-pointer hover:brightness-95 ${activo ? 'ring-2 ring-current/40' : ''}`}>
+      {icon}{label}<ChevronDown className={`w-3.5 h-3.5 transition-transform ${activo ? 'rotate-180' : ''}`} />
+    </button>
+  );
+}
+
+type ItemLista = { indice: number; archivo: string; detalle: string };
+
+/** Chip de resumen que al hacer clic despliega la lista de PDFs de ese grupo; elegir uno abre su detalle. */
+function ChipLista({ items, onElegir, ...chip }: {
+  items: ItemLista[]; onElegir: (indice: number) => void;
+  icon: React.ReactNode; label: string; color: 'gray' | 'green' | 'red' | 'purple' | 'amber';
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const listaRef = useRef<HTMLUListElement>(null);
+  // Justo debajo del chip; si en una ventana chica se sale por un lado, se recorre lo mínimo hacia adentro.
+  useLayoutEffect(() => {
+    const el = listaRef.current;
+    if (!abierto || !el) return;
+    el.style.transform = '';
+    const r = el.getBoundingClientRect();
+    const dx = r.right > window.innerWidth - 16 ? window.innerWidth - 16 - r.right : 0;
+    const izq = Math.max(r.left + dx, 80); // 80 px: barra lateral + margen
+    el.style.transform = `translateX(${izq - r.left}px)`;
+  }, [abierto]);
+  useEffect(() => {
+    if (!abierto) return;
+    const fuera = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setAbierto(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAbierto(false); };
+    document.addEventListener('mousedown', fuera);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', fuera); document.removeEventListener('keydown', esc); };
+  }, [abierto]);
+  return (
+    <div ref={ref} className="relative">
+      <Chip {...chip} onClick={() => setAbierto((a) => !a)} activo={abierto} />
+      {abierto && (
+        <ul ref={listaRef} className="absolute left-0 top-full mt-1 z-30 w-80 max-w-[calc(100vw-6rem)] max-h-[60vh] overflow-y-auto bg-[var(--color-bg-primary)] border border-[var(--color-border)] rounded-xl shadow-xl py-1">
+          {items.map((it) => (
+            <li key={it.indice}>
+              <button type="button" onClick={() => { setAbierto(false); onElegir(it.indice); }}
+                className="w-full text-left px-3 py-2 hover:bg-[var(--color-bg-secondary)] transition-colors">
+                <p className="text-xs font-medium text-[var(--color-text-primary)] truncate">{it.archivo}</p>
+                <p className="text-[11px] text-[var(--color-text-secondary)] line-clamp-2">{it.detalle}</p>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

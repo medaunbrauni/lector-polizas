@@ -84,6 +84,7 @@ def sembrar_agente_ana(db: Session) -> None:
     _sembrar_campos_compania(db, "ANA Seguros", (("agente_clave", "Clave del Agente", 24), ("agente_nombre", "Nombre del Agente", 25)))
 
 
-def sembrar_direccion_hdi(db: Session) -> None:
-    """direccion_completa en los subramos de HDI Seguros. Idempotente."""
-    _sembrar_campos_compania(db, "HDI Seguros", (("direccion_completa", "Dirección completa", 22),))
+def sembrar_campos_hdi(db: Session) -> None:
+    """direccion_completa y agente_clave/agente_nombre en los subramos de HDI Seguros. Idempotente."""
+    _sembrar_campos_compania(db, "HDI Seguros", (("direccion_completa", "Dirección completa", 22),
+                                          ("agente_clave", "Clave del Agente", 24), ("agente_nombre", "Nombre del Agente", 25)))

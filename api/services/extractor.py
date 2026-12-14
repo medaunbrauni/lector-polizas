@@ -24,7 +24,7 @@ from ..extractores_especializados.qualitas import mapear_tipo_a_subramo
 from ..extractores_especializados.gnp import detectar_subramo_por_encabezado, titulo_no_soportado_gnp
 from ..extractores_especializados.el_potosi import detectar_subramo_por_titulo_el_potosi
 from ..extractores_especializados.ana import detectar_subramo_por_tipo_ana
-from ..extractores_especializados.hdi import detectar_subramo_por_titulo_hdi
+from ..extractores_especializados.hdi import detectar_ramo_subramo_hdi
 from ..extractores_especializados.figuras_juridicas import es_persona_moral_por_nombre, clasificar_persona_por_rfc
 from ..config import MODEL_EXTRACTOR, PDF_ENTRENAMIENTO_DIR, RECHAZADOS_DIR
 from ..models.db_models import (
@@ -527,18 +527,24 @@ def procesar_pdf(contenido: bytes, nombre_archivo: str, db: Session, actualizar:
         det["subramo_id"] = subramo.id if subramo else None
         det["subramo_nombre"] = subramo.nombre if subramo else None
 
-    # 4d3. HDI Seguros: el producto del título ("Ramo: VEHÍCULOS RESIDENTES HDI Autos y
-    # Pick Ups" / "CAMIONES") define el subramo; un producto no reconocido lo deja sin asignar.
-    if compania and compania.nombre == "HDI Seguros" and ramo:
-        subramo_mapeado = detectar_subramo_por_titulo_hdi(texto)
-        subramo = (
-            db.query(Subramo)
-            .filter(Subramo.ramo_id == ramo.id, Subramo.nombre == subramo_mapeado, Subramo.activo == True)
-            .first()
-            if subramo_mapeado else None
-        )
-        det["subramo_id"] = subramo.id if subramo else None
-        det["subramo_nombre"] = subramo.nombre if subramo else None
+    # 4d3. HDI Seguros: el encabezado ("Ramo: VEHÍCULOS RESIDENTES HDI Autos y Pick Ups",
+    # "Ramo: CAMIONES", "Operación: Daños" + "Tipo de Póliza") define ramo y subramo; un
+    # producto no reconocido deja el subramo sin asignar.
+    if compania and compania.nombre == "HDI Seguros":
+        ramo_hdi, subramo_mapeado = detectar_ramo_subramo_hdi(texto)
+        if ramo_hdi:
+            ramo = db.query(Ramo).filter(Ramo.compania_id == compania.id, Ramo.nombre == ramo_hdi).first() or ramo
+            det["ramo_id"] = ramo.id if ramo else None
+            det["ramo_nombre"] = ramo.nombre if ramo else None
+        if ramo:
+            subramo = (
+                db.query(Subramo)
+                .filter(Subramo.ramo_id == ramo.id, Subramo.nombre == subramo_mapeado, Subramo.activo == True)
+                .first()
+                if subramo_mapeado else None
+            )
+            det["subramo_id"] = subramo.id if subramo else None
+            det["subramo_nombre"] = subramo.nombre if subramo else None
 
     # 4e. Validación de soporte: solo se procesan las combinaciones compañía/
     # ramo/subramo con extractor (registry.SOPORTE). Se decide ANTES de generar

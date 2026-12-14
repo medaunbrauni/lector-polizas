@@ -75,6 +75,16 @@ class Puros(unittest.TestCase):
         })
         self.assertEqual(hdi.extraer_pago("sin tabla"), {})
 
+    def test_hdi_ramo_subramo_y_agente(self):
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("PÓLIZA DE SEGURO\nRamo: CAMIONES\nx"), ("Vehículos", "Camiones"))
+        danos = "PÓLIZA DE SEGURO DE DAÑOS\nOperación: Daños\nTipo de Póliza: RESPONSABILIDAD CIVIL PROFESIONAL AGENTES\n" + "x" * 600 + "\nRamo: DAÑOS"
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi(danos), ("Daños", "Responsabilidad Civil Profesional"))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("Operación: Daños\nTipo de Póliza: SEGURO PAQUETE EMPRESARIAL RIESGOS NOMBRADOS"), ("Daños", "Empresariales"))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("Operación: Daños\nTipo de Póliza: OTRO"), ("Daños", None))
+        self.assertEqual(hdi.detectar_ramo_subramo_hdi("texto ajeno"), (None, None))
+        t = "Agente: 058444 JIRO Y ASOCIADOS AGENTE DE SEGUROS Y FIANZAS SA DE CV Tarifa: 1\nAgente: 054900 JIRO Y ASOCIADOS AGENTE DE"
+        self.assertEqual(hdi.extraer_agente(t), {"agente_clave": "058444", "agente_nombre": "JIRO Y ASOCIADOS AGENTE DE SEGUROS Y FIANZAS SA DE CV"})
+
     def test_hdi_direccion_cp_colonia_municipio(self):
         d = "TINTORETTO No. Ext. 106 A RENACIMIENTO, C.P 38060 Tel: 7775114878 CELAYA, GUANAJUATO"
         self.assertEqual(hdi.extraer_colonia_municipio_cp(d), {"cp": "38060", "colonia": "RENACIMIENTO", "municipio": "CELAYA"})
@@ -206,15 +216,15 @@ class Api(unittest.TestCase):
             nombres = sorted(n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id))
         self.assertEqual(nombres, ["agente_clave", "agente_nombre"])
 
-    def test_direccion_hdi_se_da_de_alta_una_sola_vez(self):
-        from api.seed.campos_globales import sembrar_direccion_hdi
+    def test_campos_hdi_se_dan_de_alta_una_sola_vez(self):
+        from api.seed.campos_globales import sembrar_campos_hdi
         with SessionLocal() as db:
             co = Compania(nombre="HDI Seguros"); db.add(co); db.flush()
             ra = Ramo(nombre="Vehículos", compania_id=co.id); db.add(ra); db.flush()
             sub = Subramo(nombre="Automóviles", ramo_id=ra.id); db.add(sub); db.commit()
-            sembrar_direccion_hdi(db); sembrar_direccion_hdi(db)
+            sembrar_campos_hdi(db); sembrar_campos_hdi(db)
             nombres = [n for (n,) in db.query(CampoDefinido.nombre).filter_by(subramo_id=sub.id)]
-        self.assertEqual(nombres, ["direccion_completa"])
+        self.assertEqual(sorted(nombres), ["agente_clave", "agente_nombre", "direccion_completa"])
 
     def test_produccion_simula_el_lote_antes_de_activar(self):
         from unittest import mock

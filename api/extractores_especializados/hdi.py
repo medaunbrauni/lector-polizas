@@ -41,6 +41,13 @@ _PRODUCTO_A_SUBRAMO = [
     ("CAMIONES", "Camiones"),
 ]
 
+# Pólizas de daños: "Tipo de Póliza:" → subramo (se busca por contenido, en orden).
+_TIPO_DANOS = [
+    ("RESPONSABILIDAD CIVIL PROFESIONAL", "Responsabilidad Civil Profesional"),
+    ("RESPONSABILIDAD CIVIL", "Responsabilidad Civil"),
+    ("EMPRESARIAL", "Empresariales"),
+]
+
 _RE_FIRMA = re.compile(r"HDI\s+SEGUROS,?\s+S\.?\s?A\.?\s+DE\s+C\.?\s?V", re.IGNORECASE)
 _RE_RFC_LINEA = re.compile(r"^RFC:", re.IGNORECASE)
 # Líneas del párrafo introductorio (el nombre empieza después de la última).
@@ -56,7 +63,7 @@ _RE_VIGENCIA = re.compile(
 
 
 def es_poliza_auto_hdi(texto: str) -> bool:
-    return bool(_RE_FIRMA.search(texto)) and bool(re.search(r"Ramo:\s*VEH[ÍI]CULOS", texto, re.IGNORECASE))
+    return bool(_RE_FIRMA.search(texto)) and detectar_ramo_subramo_hdi(texto)[0] == "Vehículos"
 
 
 def _lineas(texto: str) -> list[str]:
@@ -223,11 +230,32 @@ def extraer_pago(texto: str) -> dict[str, str]:
     }
 
 
+def extraer_agente(texto: str) -> dict[str, str]:
+    """'Agente: 058444 JIRO Y ASOCIADOS AGENTE DE SEGUROS Y FIANZAS SA DE CV Tarifa: 1' → clave y nombre
+    (la repetición del pie de página, partida en dos líneas, no trae 'Tarifa:' y no cuenta)."""
+    m = re.search(r"Agente:[ \t]*(\d+)[ \t]+(.+?)[ \t]+Tarifa:", texto)
+    return {"agente_clave": m.group(1), "agente_nombre": m.group(2)} if m else {}
+
+
+def detectar_ramo_subramo_hdi(texto: str) -> tuple[str | None, str | None]:
+    """(ramo, subramo) del catálogo según el encabezado de la póliza, o (None, None).
+    Vehículos: 'Ramo: VEHÍCULOS RESIDENTES <producto>' o 'Ramo: CAMIONES'.
+    Daños: 'Operación: Daños' + 'Tipo de Póliza: <tipo>'. Un producto sin respaldo en PDFs
+    reales devuelve el ramo con subramo None (se rechaza y va al Entrenador)."""
+    cabecera = texto[:600]  # "Ramo:" también aparece más adelante en pólizas de daños
+    m = re.search(r"Ramo:[ \t]*(?:VEH[ÍI]CULOS[ \t]+RESIDENTES[ \t]+)?(.+)", cabecera, re.IGNORECASE)
+    if m and re.search(r"Ramo:[ \t]*(?:VEH[ÍI]CULOS|CAMIONES)", cabecera, re.IGNORECASE):
+        producto = m.group(1).strip().upper()
+        return "Vehículos", next((sub for pref, sub in _PRODUCTO_A_SUBRAMO if producto.startswith(pref)), None)
+    if re.search(r"Operaci[oó]n:[ \t]*Da[ñn]os", cabecera, re.IGNORECASE):
+        tipo = re.search(r"Tipo\s+de\s+P[oó]liza:[ \t]*(.+)", texto, re.IGNORECASE)
+        tipo = tipo.group(1).upper() if tipo else ""
+        return "Daños", next((sub for clave, sub in _TIPO_DANOS if clave in tipo), None)
+    return None, None
+
+
 def detectar_subramo_por_titulo_hdi(texto: str) -> str | None:
-    """Subramo según el producto del título 'Ramo: VEHÍCULOS RESIDENTES <producto>', o None."""
-    m = re.search(r"Ramo:\s*VEH[ÍI]CULOS\s+RESIDENTES[ \t]+(.+)", texto, re.IGNORECASE)
-    producto = m.group(1).strip().upper() if m else ""
-    return next((sub for prefijo, sub in _PRODUCTO_A_SUBRAMO if producto.startswith(prefijo)), None)
+    return detectar_ramo_subramo_hdi(texto)[1]
 
 
 def extraer(texto: str, pdf_bytes: bytes | None = None) -> dict[str, str]:
@@ -245,5 +273,6 @@ def extraer(texto: str, pdf_bytes: bytes | None = None) -> dict[str, str]:
         **extraer_colonia_municipio_cp(direccion),
         **extraer_datos_vehiculo(texto),
         **extraer_pago(texto),
+        **extraer_agente(texto),
     }
     return {k: v for k, v in candidatos.items() if v}
