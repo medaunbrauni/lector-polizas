@@ -32,9 +32,9 @@ SOPORTE: dict[str, dict[str, set[str]]] = {
     "HDI Seguros": {"Vehículos": {"Automóviles", "Camiones"}},
 }
 
-# Compañías a las que no se les exige la completitud de campos básicos mientras su
-# extractor esté a medias (HDI: fase 1 de 3, aún sin prima_total). Quitar al terminar la fase 3.
-SIN_COMPLETITUD: set[str] = {"HDI Seguros"}
+# Compañías a las que no se les exige la completitud de campos básicos (ninguna hoy: ANA y HDI
+# ya terminaron sus 3 fases). Agregar aquí solo mientras un extractor esté a medias.
+SIN_COMPLETITUD: set[str] = set()
 
 
 def _norm(s: str | None) -> str:

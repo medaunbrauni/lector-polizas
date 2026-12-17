@@ -131,6 +131,7 @@ class Puros(unittest.TestCase):
     def test_ana_exige_campos_basicos(self):
         from api.extractores_especializados.registry import SIN_COMPLETITUD
         self.assertNotIn("ANA Seguros", SIN_COMPLETITUD)
+        self.assertNotIn("HDI Seguros", SIN_COMPLETITUD)
 
     def test_regex_exige_el_valor_correcto(self):
         ps = [SimpleNamespace(id=1, nombre_archivo="a", texto_pdf="Poliza: 123"),
